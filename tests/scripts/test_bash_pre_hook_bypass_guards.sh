@@ -266,6 +266,81 @@ assert_allowed 'git push --force-with-lease origin feature/foo' \
     'git push --force-with-lease origin feature/foo'
 
 echo ""
+echo "=== Long commands: guards must still fire, and the hook must stay fast ==="
+# The hook has a 10 s timeout and fails open, so a scan that slows down with
+# command length silently disables the guard. These cases pin both halves:
+# the verdict on long input is unchanged, and the run time stays bounded.
+
+# 60 chained `echo ...; git log ... | cut` steps (about 3 KB, 180 segments).
+LONG_CHAIN=""
+for ((i = 0; i < 60; i++)); do
+    LONG_CHAIN+="echo step ${i}; git log --oneline -n $((i % 5 + 1)) | cut -c1-60; "
+done
+
+# 400 `grep ... | head -5` links joined by && (about 24 KB, 800 segments).
+LONG_GREP="grep -n -E pattern_0 src/module_0/handlers/file_0.py | head -5"
+for ((i = 1; i < 400; i++)); do
+    LONG_GREP+=" && grep -n -E pattern_${i} src/module_${i}/handlers/file_${i}.py | head -5"
+done
+
+# `git commit -m "$(cat <<'EOF' ... EOF)"` with a 400-line body.
+HEREDOC_BODY=""
+for ((i = 0; i < 400; i++)); do
+    HEREDOC_BODY+="- body line ${i}: describes one part of the change"$'\n'
+done
+LONG_HEREDOC="git commit -S -m \"\$(cat <<'EOF'
+fix(hooks): long message
+
+${HEREDOC_BODY}EOF
+)\""
+
+assert_blocked 'long chain then git push --no-verify' \
+    "${LONG_CHAIN}git push --no-verify origin feature/foo"
+assert_blocked 'long chain then git add -A' \
+    "${LONG_CHAIN}git add -A"
+assert_blocked 'long grep chain then gh pr merge --admin' \
+    "${LONG_GREP} && gh pr merge 5 --admin"
+assert_blocked 'long grep chain then redirect into .env' \
+    "${LONG_GREP} && echo x > .env"
+# The flag must sit on the git line: the `)"` closing the heredoc starts a new
+# segment with no `git` in it, so a flag placed after it is not the git
+# invocation's flag (same verdict as before the speed-up).
+assert_blocked 'long heredoc commit with --no-gpg-sign' \
+    "${LONG_HEREDOC/git commit -S/git commit -S --no-gpg-sign}"
+assert_blocked 'long chain then eval-wrapped git add -A' \
+    "${LONG_CHAIN}eval 'git add -A'"
+assert_allowed 'long benign git chain' \
+    "${LONG_CHAIN}echo done"
+assert_allowed 'long benign grep chain' \
+    "$LONG_GREP"
+assert_allowed 'long heredoc commit (body mentions pre-commit hooks and gpg signing)' \
+    "${LONG_HEREDOC/long message/long message about pre-commit hooks and gpg signing}"
+assert_allowed 'long heredoc commit (400-line body)' \
+    "$LONG_HEREDOC"
+
+# Timing: generous bounds (an idle host runs these in well under a second, the
+# pre-fix hook needed about 15 s and 3 s respectively) so load does not flake.
+assert_fast() {
+    local label="$1" cmd="$2" max_ms="$3" t0 t1 ms rc
+    t0=${EPOCHREALTIME/./}
+    rc=$(run_hook "$cmd")
+    t1=${EPOCHREALTIME/./}
+    ms=$(((t1 - t0) / 1000))
+    if [[ "$rc" == "0" && "$ms" -lt "$max_ms" ]]; then
+        printf '  PASS  [FAST  ] %s (%s ms < %s ms)\n' "$label" "$ms" "$max_ms"
+        PASS=$((PASS + 1))
+    else
+        printf '  FAIL  [FAST  ] %s (exit %s, %s ms, limit %s ms)\n' "$label" "$rc" "$ms" "$max_ms"
+        FAIL=$((FAIL + 1))
+        FAILED_CASES+=("$label")
+    fi
+}
+
+assert_fast '24 KB grep chain finishes under 5 s' "$LONG_GREP" 5000
+assert_fast '400-line heredoc commit finishes under 3 s' "$LONG_HEREDOC" 3000
+assert_fast '3 KB git chain finishes under 3 s' "${LONG_CHAIN}echo done" 3000
+
+echo ""
 echo "=== Summary ==="
 echo "  Passed: $PASS"
 echo "  Failed: $FAIL"
