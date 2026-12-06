@@ -21,6 +21,11 @@
 #      not to an unrelated tool that shares the command line. Indirection
 #      wrappers (eval, bash -c, sh -c, zsh -c) are unwrapped one level deep so
 #      flags inside the inner argument are still detected.
+#      Run time is kept near-constant per segment: the scanners use in-process
+#      bash regex (no per-segment process spawns), and literal-substring
+#      prefilters (git / gh / `>` / tee; reset / checkout; push) skip stages
+#      that cannot match. The hook has a 10 s timeout and fails open, so a slow
+#      scan on a long command would silently disable the guard.
 #   2. Block force-pushes to main, master, or develop (exit 2 with BLOCKED message)
 #   3. Block `git reset --hard` when HEAD is on a protected branch
 #      (main / master / develop); feature-branch hard resets are allowed
@@ -239,61 +244,119 @@ split_segments() {
     LC_ALL=C sed -E 's/&&|\|\||;|\||\(|\)|\{|\}/\n/g' 2>/dev/null
 }
 
+# Performance note (2026-12): the per-segment scanners below run entirely
+# in-process. The original implementation spawned a command-substitution
+# subshell, a sed, and up to a dozen `echo | grep -qE` pipelines PER SEGMENT, so
+# run time grew with segment count (a 3 KB chain of 60 steps took ~4 s, a 24 KB
+# chain ~15 to 30 s) and could blow the 10 s hook timeout, which fails open and
+# silently skips the guard. Bash `[[ =~ ]]` uses the same POSIX ERE engine
+# (glibc regcomp) as `grep -E` and `sed -E`, so the patterns are unchanged.
+#
+# LC_ALL=C is pinned for the guard scan so `.` and `[^...]` behave bytewise,
+# matching the `LC_ALL=C sed` calls this replaces.
+
+# rx_any PATTERN TEXT: true when ANY line of TEXT matches the ERE PATTERN. This
+# preserves grep's line-oriented semantics: `=~` alone would treat a multi-line
+# TEXT as one string (so `^` / `$` anchor only at its ends). TEXT is single-line
+# in practice; the multi-line branch exists for the eval/bash -c unwrap quirk
+# documented on unwrap_indirection.
+rx_any() {
+    local pat="$1" text="$2" line
+    if [[ "$text" != *$'\n'* ]]; then
+        [[ "$text" =~ $pat ]]
+        return
+    fi
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        [[ "$line" =~ $pat ]] && return 0
+    done <<< "$text"
+    return 1
+}
+
+# Patterns (ERE), kept byte-for-byte identical to the former grep invocations.
+RX_GH_PR_MERGE='(^|[[:space:]])gh[[:space:]]+pr[[:space:]]+merge([[:space:]]|$)'
+RX_ADMIN='(^|[[:space:]])--admin([[:space:]]|=|$)'
+RX_GH_API='(^|[[:space:]])gh[[:space:]]+api([[:space:]]|$)'
+RX_PULLS_MERGE='/pulls?/[0-9]+/merge'
+RX_GIT='(^|[[:space:]])git([[:space:]]|$)'
+RX_NO_VERIFY='(^|[[:space:]])--no-verify([[:space:]]|=|$)'
+RX_NO_GPG_SIGN='(^|[[:space:]])--no-gpg-sign([[:space:]]|=|$)'
+RX_GPGSIGN_FALSY='(^|[[:space:]])(commit|tag)\.gpgsign[[:space:]]*=[[:space:]]*(false|0|no|off)([[:space:]]|$)'
+RX_SENSITIVE='(>>?|tee[[:space:]]+(-a[[:space:]]+)?)[[:space:]]*[^[:space:]]*((\.env|\.netrc|\.npmrc|\.pypirc)(\.[^[:space:]]+)?([[:space:]]|$)|\.aws/credentials([[:space:]]|$)|id_(rsa|dsa|ecdsa|ed25519)([[:space:]]|$)|\.pem([[:space:]]|$))'
+RX_GIT_ADD='(^|[[:space:]])git[[:space:]]+add([[:space:]]|$)'
+RX_ADD_ALL='(^|[[:space:]])(-A|--all)([[:space:]]|=|$)'
+RX_ADD_DOT='(^|[[:space:]])git[[:space:]]+add[[:space:]]+\.[./]*([[:space:]]|$)'
+RX_UNWRAP_EVAL='^[[:space:]]*eval[[:space:]]+(.*)$'
+RX_UNWRAP_SHC='^[[:space:]]*(ba|z)?sh[[:space:]]+-c[[:space:]]+(.*)$'
+
 # Helper: if the segment is an indirection wrapper (eval / bash -c / sh -c /
-# zsh -c), return the inner argument with surrounding quotes removed. One
-# level deep only. Otherwise returns the segment unchanged.
+# zsh -c), set UNWRAPPED to the inner argument with surrounding quotes removed.
+# One level deep only. Otherwise UNWRAPPED is the segment unchanged. Sets a
+# global instead of printing so the caller avoids a command-substitution fork.
+#
+# Faithful to the former two-expression `sed -nE -e 's/eval.../\1/p' -e
+# 's/sh -c.../\2/p'`: sed applies the second expression to the pattern space
+# AFTER the first substitution, so `eval bash -c "x"` printed two lines (the
+# eval argument, then the inner bash -c argument). That is reproduced here
+# (newline-joined, trailing newlines stripped like `$(...)`), and rx_any scans
+# each line, exactly as the old `echo | grep` did.
 unwrap_indirection() {
-    local seg="$1" arg
-    if arg=$(printf '%s' "$seg" | LC_ALL=C sed -nE \
-        -e 's/^[[:space:]]*eval[[:space:]]+(.*)$/\1/p' \
-        -e 's/^[[:space:]]*(ba|z)?sh[[:space:]]+-c[[:space:]]+(.*)$/\2/p' \
-        2>/dev/null) && [[ -n "$arg" ]]; then
+    local seg="$1" src out="" a1 a2 matched=0
+    src="$seg"
+    if [[ "$seg" =~ $RX_UNWRAP_EVAL ]]; then
+        a1="${BASH_REMATCH[1]}"
+        out+="${a1}"$'\n'
+        src="$a1"
+        matched=1
+    fi
+    if [[ "$src" =~ $RX_UNWRAP_SHC ]]; then
+        a2="${BASH_REMATCH[2]}"
+        out+="${a2}"$'\n'
+        matched=1
+    fi
+    while [[ "$out" == *$'\n' ]]; do out="${out%$'\n'}"; done
+    if (( matched )) && [[ -n "$out" ]]; then
         # Strip a single layer of surrounding single or double quotes.
-        arg="${arg#\"}"; arg="${arg%\"}"
-        arg="${arg#\'}"; arg="${arg%\'}"
-        printf '%s' "$arg"
+        out="${out#\"}"; out="${out%\"}"
+        out="${out#\'}"; out="${out%\'}"
+        UNWRAPPED="$out"
     else
-        printf '%s' "$seg"
+        UNWRAPPED="$seg"
     fi
 }
 
-# Per-segment scanners. Each returns 0 (true) when the segment violates
-# the policy, 1 (false) otherwise. The principal-command check ensures the
-# bypass flag belongs to the actual git/gh invocation, not to an unrelated
-# tool sharing the command line.
+# Per-segment scanners. Each takes the already-unwrapped segment (UNWRAPPED)
+# and returns 0 (true) when it violates the policy, 1 (false) otherwise. The
+# principal-command check ensures the bypass flag belongs to the actual git/gh
+# invocation, not to an unrelated tool sharing the command line.
 
 violates_gh_pr_merge_admin() {
-    local seg
-    seg=$(unwrap_indirection "$1")
-    echo "$seg" | grep -qE '(^|[[:space:]])gh[[:space:]]+pr[[:space:]]+merge([[:space:]]|$)' \
-        && echo "$seg" | grep -qE '(^|[[:space:]])--admin([[:space:]]|=|$)'
+    rx_any "$RX_GH_PR_MERGE" "$1" && rx_any "$RX_ADMIN" "$1"
 }
 
 violates_gh_api_merge() {
-    local seg
-    seg=$(unwrap_indirection "$1")
-    echo "$seg" | grep -qE '(^|[[:space:]])gh[[:space:]]+api([[:space:]]|$)' \
-        && echo "$seg" | grep -qE '/pulls?/[0-9]+/merge'
+    rx_any "$RX_GH_API" "$1" && rx_any "$RX_PULLS_MERGE" "$1"
 }
 
 violates_git_no_verify() {
-    local seg
-    seg=$(unwrap_indirection "$1")
-    echo "$seg" | grep -qE '(^|[[:space:]])git([[:space:]]|$)' \
-        && echo "$seg" | grep -qE '(^|[[:space:]])--no-verify([[:space:]]|=|$)'
+    rx_any "$RX_GIT" "$1" && rx_any "$RX_NO_VERIFY" "$1"
 }
 
 violates_git_no_sign() {
-    local seg
-    seg=$(unwrap_indirection "$1")
-    echo "$seg" | grep -qE '(^|[[:space:]])git([[:space:]]|$)' || return 1
+    local seg="$1" rc
+    rx_any "$RX_GIT" "$seg" || return 1
     # Case 1: --no-gpg-sign flag (CLI flag, case-sensitive in git).
-    if echo "$seg" | grep -qE '(^|[[:space:]])--no-gpg-sign([[:space:]]|=|$)'; then
+    if rx_any "$RX_NO_GPG_SIGN" "$seg"; then
         return 0
     fi
     # Case 2: inline -c key=value with case-insensitive git config key and any
     # falsy boolean. Left-anchored so `notag.gpgsign=...` does NOT match.
-    echo "$seg" | grep -qiE '(^|[[:space:]])(commit|tag)\.gpgsign[[:space:]]*=[[:space:]]*(false|0|no|off)([[:space:]]|$)'
+    # nocasematch is the `=~` equivalent of grep -i; restore the caller's
+    # setting afterwards.
+    shopt -s nocasematch
+    rx_any "$RX_GPGSIGN_FALSY" "$seg"
+    rc=$?
+    shopt -u nocasematch
+    return "$rc"
 }
 
 # Sensitive-redirect guard (review 5.6): shell redirection into a
@@ -306,9 +369,7 @@ violates_git_no_sign() {
 # my.netrcfile.txt, .npmrcignore, and id_rsa_public_key_notes.md would
 # false-positive (security review finding, task 25 rework).
 violates_sensitive_redirect() {
-    local seg
-    seg=$(unwrap_indirection "$1")
-    echo "$seg" | grep -qE '(>>?|tee[[:space:]]+(-a[[:space:]]+)?)[[:space:]]*[^[:space:]]*((\.env|\.netrc|\.npmrc|\.pypirc)(\.[^[:space:]]+)?([[:space:]]|$)|\.aws/credentials([[:space:]]|$)|id_(rsa|dsa|ecdsa|ed25519)([[:space:]]|$)|\.pem([[:space:]]|$))'
+    rx_any "$RX_SENSITIVE" "$1"
 }
 
 # Blanket-staging guard (review R-13): `git add -A` / `git add --all` /
@@ -318,13 +379,12 @@ violates_sensitive_redirect() {
 # same blanket stage (security review finding, task 25 rework). Explicit-path
 # forms (`git add src/app.py`, `git add ./src/app.py`) are unaffected.
 violates_git_add_all() {
-    local seg
-    seg=$(unwrap_indirection "$1")
-    echo "$seg" | grep -qE '(^|[[:space:]])git[[:space:]]+add([[:space:]]|$)' || return 1
-    if echo "$seg" | grep -qE '(^|[[:space:]])(-A|--all)([[:space:]]|=|$)'; then
+    local seg="$1"
+    rx_any "$RX_GIT_ADD" "$seg" || return 1
+    if rx_any "$RX_ADD_ALL" "$seg"; then
         return 0
     fi
-    echo "$seg" | grep -qE '(^|[[:space:]])git[[:space:]]+add[[:space:]]+\.[./]*([[:space:]]|$)'
+    rx_any "$RX_ADD_DOT" "$seg"
 }
 
 # Pre-scan the command: blank message-arg values so documentation text inside
@@ -350,8 +410,33 @@ fi
 # single-segment case, where sed produces no operator-replacement and
 # therefore no terminating \n). Without this, single-segment bypasses like
 # `git push --no-verify origin feature` would be silently allowed.
+#
+# Prefilter (performance): every scanner needs at least one of the substrings
+# `git`, `gh`, `>` (redirect) or `tee` in the segment. unwrap_indirection only
+# ever yields a substring of the segment, so a segment containing none of them
+# cannot trip any scanner and is skipped before any regex runs. The same test on
+# the whole command skips the segment split entirely (SCAN_NEEDED=0).
+#ASSUME: the scanners above need git, gh, `>` or `tee` to match; a new scanner
+#        keyed on another literal must extend segment_may_violate below.
+#VERIFY: tests/scripts/test_bash_pre_hook_bypass_guards.sh (long-command cases)
+#        and a differential run against origin/main's version of this script.
+segment_may_violate() {
+    [[ "$1" == *git* || "$1" == *gh* || "$1" == *'>'* || "$1" == *tee* ]]
+}
+
+SCAN_NEEDED=0
+segment_may_violate "$PRE_SCAN" && SCAN_NEEDED=1
+
+# Pin the C locale for the scan (see the performance note above); restored
+# after the loop so the later grep/sed stages keep their original locale.
+if [[ -v LC_ALL ]]; then SAVED_LC_ALL="$LC_ALL"; else unset SAVED_LC_ALL; fi
+LC_ALL=C
+
 while IFS= read -r SEGMENT || [[ -n "$SEGMENT" ]]; do
     [[ -z "$SEGMENT" ]] && continue
+    segment_may_violate "$SEGMENT" || continue
+    unwrap_indirection "$SEGMENT"
+    SEGMENT="$UNWRAPPED"
 
     if violates_gh_pr_merge_admin "$SEGMENT"; then
         log "BLOCKED gh pr merge --admin: CMD=${CMD}"
@@ -427,7 +512,9 @@ changed: git add <paths>.
 EOF
         exit 2
     fi
-done < <(printf '%s' "$PRE_SCAN" | split_segments)
+done < <(if (( SCAN_NEEDED )); then printf '%s' "$PRE_SCAN" | split_segments; fi)
+
+if [[ -v SAVED_LC_ALL ]]; then LC_ALL="$SAVED_LC_ALL"; else unset LC_ALL; fi
 
 # ---------------------------------------------------------------------------
 # Hard-reset guard (git-guardrails)
@@ -449,9 +536,22 @@ done < <(printf '%s' "$PRE_SCAN" | split_segments)
 # GitHub rulesets; this hook is an early-warning UX layer and must never brick
 # the Bash tool on a transient git error.
 # ---------------------------------------------------------------------------
-HR_CMD=$(printf '%s' "$PRE_SCAN" | sed -E ':loop
+# Performance: the normalizing sed loop below is O(n) per stacked global option
+# and only feeds the reset --hard and checkout -B guards, which need the words
+# `git` and `reset` / `checkout` in the text. Normalization only DELETES option
+# tokens that sit between `git` and the next token, so it cannot create either
+# word; when they are absent HR_CMD stays empty and both guards fall through
+# exactly as they would on unchanged text.
+#ASSUME: the guards below match only when PRE_SCAN contains `git` plus `reset`
+#        or `checkout` as literal substrings.
+#VERIFY: differential run against origin/main's script; `git -C d reset --hard`
+#        and `git -c k=v checkout -B main` cases in the bypass-guard tests.
+HR_CMD=""
+if [[ "$PRE_SCAN" == *git* && ( "$PRE_SCAN" == *reset* || "$PRE_SCAN" == *checkout* ) ]]; then
+    HR_CMD=$(printf '%s' "$PRE_SCAN" | sed -E ':loop
 s/(^|[^[:alnum:]_])git[[:space:]]+(-C[[:space:]]+[^[:space:]]+|-c[[:space:]]+[^[:space:]]+|--git-dir=[^[:space:]]+|--work-tree=[^[:space:]]+|--namespace=[^[:space:]]+|--exec-path=[^[:space:]]+|--bare|-p|-P|--paginate|--no-pager|--no-replace-objects|--literal-pathspecs|--no-optional-locks)[[:space:]]+/\1git /
 tloop')
+fi
 
 if echo "$HR_CMD" | grep -qE '(^|[^[:alnum:]_])git[[:space:]]+reset([[:space:]]|$)' \
    && echo "$HR_CMD" | grep -qE '(^|[[:space:]])--hard([[:space:]]|=|$)'; then
@@ -538,9 +638,18 @@ fi
 # take an attached =value. The loop removes multiple stacked globals. The
 # pattern only strips a global when it sits immediately after `git`, so the
 # commit-level `-C` in `git commit -C HEAD` (reuse message) is left untouched.
-FP_CMD=$(printf '%s' "$CMD" | sed -E ':loop
+# Performance: skip the normalization when the command cannot contain a
+# `git ... push` (needs `git` and `push` as literal substrings; normalization
+# only deletes option tokens, so it cannot create either word). FP_CMD stays
+# empty and the `git\s+push` check below takes the allow path, as before.
+#ASSUME: a force-push needs `git` and `push` as literal substrings of CMD.
+#VERIFY: differential run against origin/main's script (force-push variants).
+FP_CMD=""
+if [[ "$CMD" == *git* && "$CMD" == *push* ]]; then
+    FP_CMD=$(printf '%s' "$CMD" | sed -E ':loop
 s/(^|[^[:alnum:]_])git[[:space:]]+(-C[[:space:]]+[^[:space:]]+|-c[[:space:]]+[^[:space:]]+|--git-dir=[^[:space:]]+|--work-tree=[^[:space:]]+|--namespace=[^[:space:]]+|--exec-path=[^[:space:]]+|--bare|-p|-P|--paginate|--no-pager|--no-replace-objects|--literal-pathspecs|--no-optional-locks)[[:space:]]+/\1git /
 tloop')
+fi
 
 # Only check force-push for git push commands
 if ! echo "$FP_CMD" | grep -qE 'git\s+push'; then
