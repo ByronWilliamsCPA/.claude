@@ -37,7 +37,7 @@ External capability trees are integrated as git submodules under `.submodules/`.
 
 Submodule paths under `.submodules/` follow the pattern `.submodules/{name}/`. The `reference-library` submodule is additionally symlinked to `~/.claude/reference-library/` so it is accessible at the path agents reference via the `{{LIBRARY_PATH}}` placeholder convention.
 
-`anthropics-plugins` sits at `.submodules/anthropics-plugins/`. The hookify engine inside it is invoked directly by hooks in `hooks.json` via its absolute path (`$HOME/dev/.claude/.submodules/anthropics-plugins/plugins/hookify/...`), not via a symlink into `~/.claude/`. This is intentional: hookify is a runtime dependency of the hook system, not a user-facing capability that needs to appear in `~/.claude/`.
+`anthropics-plugins` sits at `.submodules/anthropics-plugins/`. Its security-guidance hook is invoked directly by a hook in `hooks.json` via its absolute path (`$HOME/dev/.claude/.submodules/anthropics-plugins/plugins/security-guidance/...`), not via a symlink into `~/.claude/`. This is intentional: the hook script is a runtime dependency of the hook system, not a user-facing capability that needs to appear in `~/.claude/`. (Amended 2026-12-05: the hookify engine was originally wired the same way, but it is also registered by the plugin system, so the `hooks.json` wiring was removed to stop every hookify event running twice.)
 
 Updating a submodule to track upstream changes:
 

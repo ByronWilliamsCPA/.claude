@@ -91,7 +91,7 @@
         "event": "PreToolUse",
         "matcher": "*",
         "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/pretooluse.py\"",
-        "notes": "KNOWN REDUNDANCY: hooks.json also wires hookify from the anthropics-plugins submodule, so each hookify event currently runs twice (submodule copy plus plugin-cache copy). Deduplication decision pending; see hook-pipeline.md."
+        "notes": "Sole hookify registration since 2026-12-05. hooks.json no longer wires hookify from the anthropics-plugins submodule (it ran twice per event); see hook-pipeline.md, hookify Dispatch."
       },
       {
         "event": "PostToolUse",

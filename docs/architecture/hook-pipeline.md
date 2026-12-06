@@ -16,17 +16,17 @@ For the design decisions behind this system, see [ADR-002](adr/ADR-002-hook-comp
 
 ## The Six Hook Types
 
-**UserPromptSubmit**: fires immediately after the user sends a message, before Claude processes it. Used for: injecting context, detecting intent signals (PR review reminder), the mechanical session-length nudge check, running the hookify user prompt pipeline.
+**UserPromptSubmit**: fires immediately after the user sends a message, before Claude processes it. Used for: injecting context, detecting intent signals (PR review reminder), the mechanical session-length nudge check. The hookify user prompt pipeline also fires here, but it is registered by the hookify plugin itself, not by `hooks.json` (see [hookify Dispatch](#hookify-dispatch)).
 
-**PreToolUse**: fires before each tool call Claude attempts. Each entry in the `PreToolUse` array can have a matcher regex targeting specific tools. Used for, in `hooks.json` array order: bash command guard (Bash), secrets file guard (Edit/Write/MultiEdit), planning bridge gate (Skill), security reminder (Edit/Write/MultiEdit), hookify dispatch (all tools), destructive-command guard (Bash).
+**PreToolUse**: fires before each tool call Claude attempts. Each entry in the `PreToolUse` array can have a matcher regex targeting specific tools. Used for, in `hooks.json` array order: bash command guard (Bash), secrets file guard (Edit/Write/MultiEdit), planning bridge gate (Skill), security reminder (Edit/Write/MultiEdit), destructive-command guard (Bash). The hookify PreToolUse dispatch (all tools) fires alongside these via the hookify plugin's own registration.
 
-**PostToolUse**: fires after each tool call completes. Used for, in `hooks.json` array order: Python 3.10 compatibility check (Edit/Write), Snyk dependency-manifest reminder (Edit/Write/MultiEdit), test-skip-marker guard (Edit/Write/MultiEdit), hookify dispatch (all tools), delegation-ratio nudge (Edit/Write/MultiEdit/NotebookEdit).
+**PostToolUse**: fires after each tool call completes. Used for, in `hooks.json` array order: Python 3.10 compatibility check (Edit/Write), Snyk dependency-manifest reminder (Edit/Write/MultiEdit), test-skip-marker guard (Edit/Write/MultiEdit), delegation-ratio nudge (Edit/Write/MultiEdit/NotebookEdit). The hookify PostToolUse dispatch (all tools) fires alongside these via the hookify plugin's own registration.
 
-**Stop**: fires when Claude finishes its turn (before control returns to the user). Used for: hookify stop handler, task-observer flush check.
+**Stop**: fires when Claude finishes its turn (before control returns to the user). Used for: task-observer flush check. The hookify stop handler also fires here via the hookify plugin's own registration.
 
 **PreCompact**: fires immediately before Claude Code compacts the conversation, whether triggered automatically (approaching the context limit) or manually (`/compact`). Used for: writing a cheap, objective auto-handoff snapshot as a backstop for the unattended-autocompact case.
 
-**SessionStart**: fires when a session opens, and again on resume, `clear`, or `compact`, depending on which matcher a given hook registers. Five repo-managed hooks are wired here, in `hooks.json` order: `scripts/hooks/cbm-context-reminder.sh`, `scripts/hooks/delegation-reminder.sh`, `scripts/hooks/task-observer-reminder.sh`, `scripts/hooks/handoff-resume-reminder.sh`, and `scripts/hooks/harness-doctor.sh`, alongside SessionStart hooks contributed by installed plugins. No `.claude/rules/*.md` file is injected at this point or any other; rules enter context only when Claude follows a `CLAUDE.md` pointer to one, or a hook prints its content directly, which is exactly what these hooks do.
+**SessionStart**: fires when a session opens, and again on resume, `clear`, or `compact`, depending on which matcher a given hook registers. Five repo-managed hooks are wired here for every matcher, in `hooks.json` order: `scripts/hooks/cbm-context-reminder.sh`, `scripts/hooks/delegation-reminder.sh`, `scripts/hooks/task-observer-reminder.sh`, `scripts/hooks/handoff-resume-reminder.sh`, and `scripts/hooks/harness-doctor.sh`; a sixth, `scripts/rotate-hook-logs.sh --detach`, is wired on `startup` only. They run alongside SessionStart hooks contributed by installed plugins. No `.claude/rules/*.md` file is injected at this point or any other; rules enter context only when Claude follows a `CLAUDE.md` pointer to one, or a hook prints its content directly, which is exactly what these hooks do.
 
 ## Diagram
 
@@ -38,43 +38,38 @@ A single user message triggers the following hook sequence:
 
 ```text
 User sends message
-  → UserPromptSubmit[0]: hookify userpromptsubmit.py
-  → UserPromptSubmit[1]: pr-review-reminder.py
-  → UserPromptSubmit[2]: session-length-nudge.py
+  → UserPromptSubmit[0]: pr-review-reminder.py
+  → UserPromptSubmit[1]: session-length-nudge.py
+  (hookify userpromptsubmit.py also fires, from the hookify plugin registration)
 
   Model processes, issues tool calls:
     For each Bash call:
       → PreToolUse[0]: bash-pre-hook.sh (matcher: Bash)
-      → PreToolUse[4]: hookify pretooluse.py (all tools)
-      → PreToolUse[5]: destructive-command-guard.sh (matcher: Bash)
+      → PreToolUse[4]: destructive-command-guard.sh (matcher: Bash)
       → Tool executes
-      → PostToolUse[3]: hookify posttooluse.py (all tools)
 
     For each Write or Edit call:
       → PreToolUse[1]: secrets file guard (matcher: Edit|Write|MultiEdit)
       → PreToolUse[3]: security reminder (matcher: Edit|Write|MultiEdit)
-      → PreToolUse[4]: hookify pretooluse.py (all tools)
       → Tool executes
       → PostToolUse[0]: py310-compat-check (matcher: Edit|Write)
       → PostToolUse[1]: snyk-dep-reminder.sh (matcher: Edit|Write|MultiEdit)
       → PostToolUse[2]: test-skip-guard.sh (matcher: Edit|Write|MultiEdit)
-      → PostToolUse[3]: hookify posttooluse.py (all tools)
-      → PostToolUse[4]: delegation-ratio-nudge.py (matcher: Edit|Write|MultiEdit|NotebookEdit)
+      → PostToolUse[3]: delegation-ratio-nudge.py (matcher: Edit|Write|MultiEdit|NotebookEdit)
 
     For each Skill call:
       → PreToolUse[2]: planning bridge gate (matcher: Skill)
-      → PreToolUse[4]: hookify pretooluse.py (all tools)
       → Tool executes
-      → PostToolUse[3]: hookify posttooluse.py (all tools)
 
     For any other tool call:
-      → PreToolUse[4]: hookify pretooluse.py (all tools)
       → Tool executes
-      → PostToolUse[3]: hookify posttooluse.py (all tools)
+
+    (hookify pretooluse.py / posttooluse.py also fire around every tool call,
+     from the hookify plugin registration)
 
   Model turn ends
-    → Stop[0]: hookify stop.py
-    → Stop[1]: task-observer-flush-check.py
+    → Stop[0]: task-observer-flush-check.py
+    (hookify stop.py also fires, from the hookify plugin registration)
 
   If context is compacted (auto or manual), separately from the turn cycle:
     → PreCompact[0]: precompact-handoff.sh
@@ -95,6 +90,7 @@ Fires once per session-open event, before the turn cycle described above begins;
 | `startup\|resume\|clear\|compact` | `scripts/hooks/task-observer-reminder.sh` | Repo-managed. Writes the current `~/.claude/skill-observations/log.md` observation count to `~/.claude/skill-observations/.state/<session_id>.baseline` (skipped when the session id fails a `[A-Za-z0-9._-]{1,128}` allowlist), prunes state files older than 14 days, and prints the task-observation reminder text. Runs after `delegation-reminder.sh` so the skills manifest that hook regenerates is already fresh. Its companion `scripts/hooks/task-observer-flush-check.py` (Stop, see below) reads this baseline back |
 | `startup\|resume\|clear\|compact` | `scripts/hooks/handoff-resume-reminder.sh` | Repo-managed. Checks for the single overwritten backstop file `~/.claude/logs/handoffs/auto-precompact-latest.md` written by `precompact-handoff.sh` and, if present, prints its branch/dirty-count/timestamp content as session-start context, labeled STALE past 48 hours. Prints nothing when the file does not exist. Complements, does not replace, the manual `/handoff` skill's timestamped archive |
 | `startup\|resume\|clear\|compact` | `scripts/hooks/harness-doctor.sh` | Repo-managed. Prints a one-line inventory of live versus degraded protections to stderr so the session can reason about which gates actually exist rather than trusting the docs (review R-12). Advisory: always exits 0, fails open. Tested by `tests/scripts/test_harness_doctor.bats` |
+| `startup` | `scripts/rotate-hook-logs.sh --detach` | Repo-managed; last on the startup matcher. Re-launches itself in the background (`--detach`) and returns at once, so session start never waits on it. Rotates any `~/.claude/logs/*.log` larger than 10 MiB (copy-truncate, keeps 5 compressed generations as `<name>.log.1.gz` through `.5.gz`); a no-op when every log is below the threshold. Fixes unbounded growth of logs such as `bash-pre-hook.log` without touching the hook scripts that write them. Tested by `tests/scripts/test_rotate_hook_logs.bats` |
 | `startup\|clear\|compact` | superpowers plugin session-start command | Plugin-provided; not defined in this repo's `hooks.json` |
 | (all matchers) | agents-observe plugin telemetry auto-start | Plugin-provided; not defined in this repo's `hooks.json` |
 
@@ -104,7 +100,6 @@ None of the repo-managed hooks, nor either plugin hook, loads a file from `.clau
 
 | Script | What it does |
 | --- | --- |
-| `hookify/hooks/userpromptsubmit.py` | Dispatches to registered hookify plugins for the UserPromptSubmit event |
 | `scripts/pr-review-reminder.py` | Detects when the user's message looks like a PR review request and injects a reminder about the review workflow |
 | `scripts/session-length-nudge.py` | Checks carried tokens against the CLAUDE.md "Session length" soft nudge every turn and injects a once-per-50K-band reminder once past the threshold |
 
@@ -116,7 +111,6 @@ None of the repo-managed hooks, nor either plugin hook, loads a file from `.clau
 | `Edit\|Write\|MultiEdit` | `scripts/sensitive-file-guard.sh` | Blocks (exit 2) writes to credential and secret-bearing paths: `.env` files, `settings.local.json`, SSH private keys, AWS credentials, package/registry tokens (`.netrc`, `.npmrc`, `.pypirc`, `.docker/config.json`), TLS/GPG private material, secrets baselines, and gcloud credential files |
 | `Skill` | `scripts/planning-bridge-gate.sh` | Enforces plan-approval workflow before any Skill invocation |
 | `Edit\|Write\|MultiEdit` | `security_reminder_hook.py` | Surfaces OWASP-style security reminders when editing files |
-| (all tools) | `hookify/hooks/pretooluse.py` | Dispatches to hookify plugin engine |
 | `Bash` | `scripts/destructive-command-guard.sh` | Sibling guard to `bash-pre-hook.sh`. Blocks (exit 2) recursive chmod/chown on a root/home/cwd/glob target, SQL DROP/TRUNCATE, curl/wget piped into a shell interpreter, and recursive force-delete (`rm` with both a recursive and a force flag) targeting a root/home/cwd/glob path, a parent-directory path (`..`), or any absolute path outside `$CLAUDE_PROJECT_DIR`/`$PWD`. Pattern-based and best-effort, not a shell parser: indirect invocations (environment-assignment prefixes, backslash line continuations, `xargs`/`find -exec`, `bash -c` wrappers, downloaded-then-executed scripts) can evade it, so treat it as a safety net rather than a security boundary |
 
 ### PostToolUse
@@ -126,7 +120,6 @@ None of the repo-managed hooks, nor either plugin hook, loads a file from `.clau
 | `Edit\|Write` | `scripts/py310-compat-check.sh` | Checks modified Python files for syntax that breaks on Python 3.10 |
 | `Edit\|Write\|MultiEdit` | `scripts/snyk-dep-reminder.sh` | Prints a reminder to run `snyk_package_health_check`/`snyk_sca_scan` via the Snyk MCP Server when a dependency manifest (`pyproject.toml`, `uv.lock`, `requirements*.txt`) is modified. Repo baseline (`hooks.json`), not a direct `settings.json` write |
 | `Edit\|Write\|MultiEdit` | `scripts/test-skip-guard.sh` | Mechanically enforces CLAUDE.md's "never propose `pytest.mark.skip` to silence a failing test" rule. When the edited path looks like a test file, greps its post-edit contents for a skip/ignore marker (`.skip(`, `xit(`, `xdescribe(`, `@pytest.mark.skip`, `#[ignore]`, `t.Skip(`) and blocks (exit 2) with a reminder if found |
-| (all tools) | `hookify/hooks/posttooluse.py` | Dispatches to hookify plugin engine |
 | `Edit\|Write\|MultiEdit\|NotebookEdit` | `scripts/hooks/delegation-ratio-nudge.py` | Mechanically enforces CLAUDE.md's "the main session orchestrates, subagents do the work" rule. Counts main-thread file mutations against `Agent` dispatches, reading both from the transcript and filtering `isSidechain` so subagent edits are never charged to the root thread. Emits advisory `additionalContext` (never blocks) once main-thread mutations pass 10 and the mutations-per-dispatch ratio passes 3.0, re-arming every 15 further mutations and capping at 4 nudges per session. Goes quiet on its own once a dispatch pulls the ratio back under threshold. Tunable via `DELEGATION_NUDGE_FLOOR`, `DELEGATION_NUDGE_RATIO`, `DELEGATION_NUDGE_DISABLED` |
 
 Thresholds were calibrated by replaying the hook over 17 real session transcripts rather than chosen a priori: the failure it targets is bimodal (six sessions ran at 3.6-to-infinity main-thread edits per dispatch, six others at 0.4-to-2.0), and earlier zero-based band arithmetic produced duplicate nudges one edit apart. It complements `scripts/hooks/delegation-reminder.sh` (SessionStart), which states the rule but cannot observe whether the session then follows it.
@@ -135,7 +128,6 @@ Thresholds were calibrated by replaying the hook over 17 real session transcript
 
 | Script | What it does |
 | --- | --- |
-| `hookify/hooks/stop.py` | Dispatches to hookify plugin engine's stop handlers |
 | `scripts/hooks/task-observer-flush-check.py` | Reads the SessionStart baseline written by `scripts/hooks/task-observer-reminder.sh` and blocks turn end once, only when the session made 20 or more tool calls including at least one Edit/Write/NotebookEdit, and the live observation count has not grown past the baseline. Fails open (prints nothing, exits 0) on a missing baseline, an already-fired nudge marker, `stop_hook_active: true`, or any read/parse error |
 
 ### PreCompact
@@ -148,15 +140,9 @@ Fires immediately before context compaction, whether triggered automatically or 
 
 ## hookify Dispatch
 
-hookify is a plugin engine from the `anthropics-plugins` submodule (`claude-plugins-official`). It provides a shared rule engine that multiple plugins can hook into without each needing its own top-level hook entry. When hookify's `pretooluse.py` fires, it reads the list of registered plugins from `CLAUDE_PLUGIN_ROOT` and dispatches to each one's handler.
+hookify is a plugin engine from the `anthropics-plugins` marketplace (`hookify@claude-plugins-official`, enabled in `enabledPlugins`). It provides a shared rule engine: `.claude/hookify.*.local.md` rule files are read by its `userpromptsubmit.py`, `pretooluse.py`, `posttooluse.py`, and `stop.py` handlers.
 
-The `CLAUDE_PLUGIN_ROOT` environment variable is set inline in each hookify hook entry in `hooks.json`:
-
-```bash
-CLAUDE_PLUGIN_ROOT=$HOME/dev/.claude/.submodules/anthropics-plugins/plugins/hookify
-```
-
-This means hookify plugins are loaded from the submodule path, not from `~/.claude/`. Adding a new hookify plugin requires a submodule change, not just a `hooks.json` edit.
+hookify is registered once, by the plugin system, from the plugin's own `hooks/hooks.json` under `~/.claude/plugins/cache/claude-plugins-official/hookify/<version>/hooks/` (one no-matcher entry per event, timeout 10 s). `hooks.json` in this repo no longer carries hookify entries: a second registration through the `.submodules/anthropics-plugins` path made every hookify event run twice. The submodule copy of hookify stays vendored for its agents and reference material, but its hook scripts are no longer wired from here, so no path under `$HOME/dev/.claude/` has to exist for hookify to fire.
 
 ## Adding a New Hook
 
@@ -177,7 +163,7 @@ For the full workflow, see [Contributing → Adding a Hook](../contributing/addi
 
 **3. Plugin-registered hooks**: every enabled plugin (per `enabledPlugins` in `~/.claude/settings.json`) can ship its own `hooks/hooks.json` under `~/.claude/plugins/cache/<marketplace>/<plugin>/<version>/hooks/`. Claude Code loads these without any reference to this repo. Currently: `superpowers` (a `SessionStart` injection of the using-superpowers skill text), `hookify` (four events), and `agents-observe` (a telemetry observer on every hook event Claude Code exposes). Plugin caches for disabled plugins (for example `bushido@han`) are dormant and inert, and the `.codex/hooks.json` variant some plugins ship targets Codex, not Claude Code.
 
-Known redundancy: `hookify` is wired twice, once from the `anthropics-plugins` submodule path via `hooks.json` and once from its enabled plugin cache copy, so each hookify event currently dispatches twice per firing. Deduplication (dropping one of the two wirings) is an open decision; both copies are allowlisted in the meantime.
+Resolved redundancy (2026-12-05): `hookify` used to be wired twice, once from the `anthropics-plugins` submodule path via `hooks.json` and once from its enabled plugin cache copy, so every hookify event dispatched twice (verified in a session transcript: exactly two hookify `pretooluse.py` hook records on each of 25 consecutive tool calls). The `hooks.json` wiring was removed; the plugin's own registration (version-managed by the plugin system, independent of this checkout's path) is the single remaining one. `setup.sh` union-merges and never deletes live entries, so a machine that already merged the old `hooks.json` keeps the four submodule-path hookify entries in `~/.claude/settings.json` until they are removed by hand (see the PR that made this change for the exact `jq` filter); `scripts/check-hook-sources.sh` reports them as unreviewed until then.
 
 Project-level `.claude/settings.json` hooks in other repos are a fourth plane, out of scope here: they are visible in each repo's own tree and review flow.
 

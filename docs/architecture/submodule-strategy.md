@@ -32,7 +32,7 @@ fails CI when the two disagree on paths or upstream slugs.
 | `.submodules/image-generation/` | `williaby/image-generation` | Agents and utilities for image generation workflows | `diagram-specialist` agent symlinked into `.claude/agents/` | First-party (same maintainer) |
 | `.submodules/superpowers/` | `obra/superpowers` | Community skills: brainstorming, TDD, systematic debugging, plan execution, review patterns | Selected skills symlinked into `.claude/skills/`; several others maintained as deliberate local forks | Third-party, reviewed; see [skills deep dive](../tool-evals/skills-deep-dive-2026-06.md) |
 | `.submodules/anthropics-skills/` | `anthropics/skills` | Official Anthropic skill collection | docx, pdf, pptx, xlsx, skill-creator symlinked into `.claude/skills/` (document skills are symlink-only for license reasons) | Vendor (Anthropic) |
-| `.submodules/anthropics-plugins/` | `anthropics/claude-plugins-official` | hookify plugin engine, security-guidance hooks, pr-review-toolkit agents, several skills | Hook scripts referenced by absolute path from `hooks.json`; selected skills symlinked into `.claude/skills/` and agents into `.claude/agents/` | Vendor (Anthropic) |
+| `.submodules/anthropics-plugins/` | `anthropics/claude-plugins-official` | hookify plugin engine, security-guidance hooks, pr-review-toolkit agents, several skills | The security-guidance hook script is referenced by absolute path from `hooks.json` (hookify is registered by the plugin system, not from here); selected skills symlinked into `.claude/skills/` and agents into `.claude/agents/` | Vendor (Anthropic) |
 | `.submodules/one-skill-to-rule-them-all/` | `rebelytics/one-skill-to-rule-them-all` | Upstream source of the task-observer meta-skill | Not in the load path directly: `scripts/apply-task-observer-patches.sh` builds `.claude/skills/task-observer/SKILL.md` from it | Third-party, reviewed at admission (2026-04-28, pin `b6b6954`); full integration design in [task-observer design](../superpowers/specs/2026-04-28-task-observer-design.md) |
 | `.submodules/jeffallan-claude-skills/` | `Jeffallan/claude-skills` | Community skill collection (66 skills at the reviewed pin); only `fastapi-expert` is consumed | One skill symlinked: `.claude/skills/fastapi-expert`; local delta in first-party `.claude/skills/fastapi-expert-extras/` | Third-party, reviewed at pin `5e8b6b8` (2026-07-06); see adjudication below |
 | `.submodules/agents-observe/` | `simple10/agents-observe` | Per-subagent token attribution dashboard (Claude Code plugin) | Directory-source marketplace plugin in `settings.json` (`extraKnownMarketplaces` plus `enabledPlugins`); queried by the `usage-report` skill via REST | Third-party, security-reviewed at v0.9.11, PASS with required guardrails; see [usage monitoring survey](../reference/usage-monitoring-survey.md) and [hooks reference](../reference/hooks.md) |
@@ -159,10 +159,10 @@ The skill-collection submodules (`superpowers`, `anthropics-skills`, `anthropics
 `anthropics-plugins` hook scripts are not symlinked into `~/.claude/`. The hook entries in `hooks.json` reference them directly by absolute path:
 
 ```bash
-$HOME/dev/.claude/.submodules/anthropics-plugins/plugins/hookify/...
+$HOME/dev/.claude/.submodules/anthropics-plugins/plugins/security-guidance/...
 ```
 
-This keeps the plugin engine out of the user-visible `~/.claude/` namespace while making it accessible to the hook pipeline.
+This keeps the hook script out of the user-visible `~/.claude/` namespace while making it accessible to the hook pipeline. hookify used to be wired the same way; that wiring was removed on 2026-12-05 because the plugin system already registers hookify, which made every hookify event run twice.
 
 `one-skill-to-rule-them-all` and `agents-observe` are wired by mechanisms of their own, described in their adjudication sections above (patch-script build artifact and plugin marketplace respectively).
 
@@ -211,7 +211,7 @@ Agent templates in `reference-library` use `{{LIBRARY_PATH}}` as a placeholder f
 
 - [ADR-005 Submodule Extension Model](adr/ADR-005-submodule-extension-model.md): why submodules over vendoring or packaging
 - [Install Model](install-model.md): how `setup.sh` creates the symlink topology
-- [Hook Pipeline](hook-pipeline.md): how `anthropics-plugins/hookify` is used by the hook system
+- [Hook Pipeline](hook-pipeline.md): how the hookify plugin and the `anthropics-plugins` hooks fit the hook system
 - [Task Observer Integration Design](../superpowers/specs/2026-04-28-task-observer-design.md): the `one-skill-to-rule-them-all` adjudication
 - [Usage Monitoring Survey](../reference/usage-monitoring-survey.md): the `agents-observe` security review
 - [Skills Deep Dive 2026-06](../tool-evals/skills-deep-dive-2026-06.md): per-repo verdicts on the skill-collection submodules

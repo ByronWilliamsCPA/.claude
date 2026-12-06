@@ -30,7 +30,6 @@ The authoritative hook definition is `hooks.json` at repo root. It is merged int
 
 | Script | Matcher | Purpose |
 | --- | --- | --- |
-| `anthropics-plugins/.../userpromptsubmit.py` | (all) | hookify plugin engine dispatch |
 | `scripts/pr-review-reminder.py` | (all) | Detects PR review intent and injects reminders |
 
 ### PreToolUse
@@ -40,20 +39,17 @@ The authoritative hook definition is `hooks.json` at repo root. It is merged int
 | Inline bash | `Edit\|Write` | Blocks writes to `.env` and `settings.local.json` |
 | `scripts/planning-bridge-gate.sh` | `Skill` | Enforces plan-approval before Skill invocations |
 | `anthropics-plugins/.../security_reminder_hook.py` | `Edit\|Write\|MultiEdit` | OWASP security pattern reminders on file edits |
-| `anthropics-plugins/.../pretooluse.py` | (all) | hookify plugin engine dispatch |
 
 ### PostToolUse
 
 | Script | Matcher | Purpose |
 | --- | --- | --- |
 | `scripts/py310-compat-check.sh` | `Edit\|Write` | Checks modified Python files for Python 3.10 incompatibilities |
-| `anthropics-plugins/.../posttooluse.py` | (all) | hookify plugin engine dispatch |
 
 ### Stop
 
 | Script | Matcher | Purpose |
 | --- | --- | --- |
-| `anthropics-plugins/.../stop.py` | (all) | hookify plugin engine stop handler |
 | `scripts/hooks/task-observer-flush-check.py` | (all) | Blocks turn end once per session, timeout 10s, when a task-oriented session (20+ tool uses including an Edit/Write/NotebookEdit) logged no new skill observations since its SessionStart baseline |
 
 ### SessionStart
@@ -93,7 +89,7 @@ Plugins enabled through `enabledPlugins` contribute hooks from their own `hooks/
 - Blocking semantics apply per hook regardless of source: any PreToolUse hook that exits 2 or returns a deny decision blocks the tool call. Observability hooks must therefore be fire-and-forget (exit 0 on every code path, nothing written to stdout).
 - Latency is cumulative: each matching registration is one process spawn per event, so a plugin adds its own spawns on top of the repo-managed ones.
 
-As of 2026-07, `hooks.json` defines 36 repo-managed command entries across PreToolUse (6), PostToolUse (4), Stop (2), PreCompact (1), UserPromptSubmit (3), and SessionStart (20: `cbm-context-reminder.sh`, `delegation-reminder.sh`, `task-observer-reminder.sh`, `handoff-resume-reminder.sh`, and `harness-doctor.sh`, each registered under the startup, resume, clear, and compact matchers). The hookify and security-guidance plugins ship under `.submodules/anthropics-plugins` but are wired as command entries in `hooks.json` (legacy wiring), so they count as repo-managed hooks, not plugin-system hooks.
+As of 2026-12-05, `hooks.json` defines 34 repo-managed command entries across PreToolUse (5), PostToolUse (4), Stop (1), PreCompact (1), UserPromptSubmit (2), and SessionStart (21: `cbm-context-reminder.sh`, `delegation-reminder.sh`, `task-observer-reminder.sh`, `handoff-resume-reminder.sh`, and `harness-doctor.sh`, each registered under the startup, resume, clear, and compact matchers, plus `rotate-hook-logs.sh --detach` on startup only). The security-guidance hook ships under `.submodules/anthropics-plugins` but is wired as a command entry in `hooks.json` (legacy wiring), so it counts as a repo-managed hook, not a plugin-system hook. hookify is no longer wired in `hooks.json`: the hookify plugin registers its own UserPromptSubmit, PreToolUse, PostToolUse, and Stop hooks through the plugin system, and a second wiring through the submodule path made each of those four events run twice.
 
 ### agents-observe (pinned v0.9.11)
 

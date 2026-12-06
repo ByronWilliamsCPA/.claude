@@ -2,6 +2,9 @@
 ' Hook Pipeline — backs ADR-002.
 ' Scripts match the current hooks.json + .claude/settings.json configuration.
 ' Last verified: 2026-04-12 against hooks.json and .claude/settings.json.
+' 2026-12-05: removed the hookify steps. hookify is registered by the plugin
+' system, not by hooks.json (see hook-pipeline.md, hookify Dispatch). The SVG
+' was not regenerated (plantuml is not installed on this host).
 
 title Hook Pipeline — One Conversation Turn
 
@@ -20,7 +23,6 @@ activate CC
 
 ' UserPromptSubmit: hooks.json only
 CC -> HJ : UserPromptSubmit
-HJ -> HJ : hookify/userpromptsubmit.py
 HJ -> HJ : pr-review-reminder.py
 HJ --> CC : continue
 
@@ -55,9 +57,6 @@ loop each tool call (Edit, Write, Bash, Skill, ...)
       HJ --> CC : allow / block
     end
 
-    CC -> HJ : PreToolUse [any tool]
-    HJ -> HJ : hookify/pretooluse.py
-    HJ --> CC : allow / block
   end
 
   alt hooks allow
@@ -86,9 +85,6 @@ loop each tool call (Edit, Write, Bash, Skill, ...)
         SJ --> CC : continue
       end
 
-      CC -> HJ : PostToolUse [any tool]
-      HJ -> HJ : hookify/posttooluse.py
-      HJ --> CC : continue
     end
 
   else hook blocks
@@ -99,9 +95,6 @@ end
 
 CC --> User : response
 
-CC -> HJ : Stop
-HJ -> HJ : hookify/stop.py
-HJ --> CC : done
 CC -> SJ : Stop
 SJ -> SJ : stop-pre-commit-hook.sh
 SJ --> CC : done
