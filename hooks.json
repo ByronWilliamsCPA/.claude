@@ -43,15 +43,6 @@
       ]
     },
     {
-      "hooks": [
-        {
-          "type": "command",
-          "command": "CLAUDE_PLUGIN_ROOT=$HOME/dev/.claude/.submodules/anthropics-plugins/plugins/hookify python3 $HOME/dev/.claude/.submodules/anthropics-plugins/plugins/hookify/hooks/pretooluse.py",
-          "timeout": 10
-        }
-      ]
-    },
-    {
       "matcher": "Bash",
       "hooks": [
         {
@@ -96,15 +87,6 @@
       ]
     },
     {
-      "hooks": [
-        {
-          "type": "command",
-          "command": "CLAUDE_PLUGIN_ROOT=$HOME/dev/.claude/.submodules/anthropics-plugins/plugins/hookify python3 $HOME/dev/.claude/.submodules/anthropics-plugins/plugins/hookify/hooks/posttooluse.py",
-          "timeout": 10
-        }
-      ]
-    },
-    {
       "matcher": "Edit|Write|MultiEdit|NotebookEdit",
       "hooks": [
         {
@@ -119,11 +101,6 @@
   "Stop": [
     {
       "hooks": [
-        {
-          "type": "command",
-          "command": "CLAUDE_PLUGIN_ROOT=$HOME/dev/.claude/.submodules/anthropics-plugins/plugins/hookify python3 $HOME/dev/.claude/.submodules/anthropics-plugins/plugins/hookify/hooks/stop.py",
-          "timeout": 10
-        },
         {
           "type": "command",
           "command": "python3 $HOME/.claude/scripts/hooks/task-observer-flush-check.py",
@@ -269,11 +246,6 @@
   "UserPromptSubmit": [
     {
       "hooks": [
-        {
-          "type": "command",
-          "command": "CLAUDE_PLUGIN_ROOT=$HOME/dev/.claude/.submodules/anthropics-plugins/plugins/hookify python3 $HOME/dev/.claude/.submodules/anthropics-plugins/plugins/hookify/hooks/userpromptsubmit.py",
-          "timeout": 10
-        },
         {
           "type": "command",
           "command": "python3 $HOME/.claude/scripts/pr-review-reminder.py",

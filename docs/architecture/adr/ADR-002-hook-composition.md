@@ -3,7 +3,7 @@ title: "ADR-002: Hook Composition and Ordering"
 schema_type: common
 status: draft
 owner: core-maintainer
-purpose: "Records how hooks compose across hookify dispatch and project-specific gates."
+purpose: "Records how repo-managed hooks compose with plugin-registered hooks (such as hookify) and project-specific gates."
 tags:
   - adr
   - decisions
@@ -45,6 +45,15 @@ This ADR documents the source-of-truth decision, the composition pattern, and th
 > action. The rule "all repo-owned hook changes go into `hooks.json` and are
 > committed" still stands; direct edits registering repo scripts are flagged
 > by `--doctor` as unbackported.
+>
+> **Amended 2026-12-05.** The four hookify entries (UserPromptSubmit,
+> PreToolUse, PostToolUse, Stop) were removed from `hooks.json`. The hookify
+> plugin registers the same four events itself through the plugin system, so
+> the submodule-path wiring made every hookify event run twice per firing.
+> hookify is now registered only by the plugin; the positions listed below
+> were renumbered accordingly. Because `merge_hooks()` never deletes, a machine
+> that already merged the old `hooks.json` keeps the four submodule-path
+> entries in `~/.claude/settings.json` until they are removed by hand.
 
 ### Composition of hook arrays
 
@@ -58,19 +67,17 @@ Current hook definitions by type:
 2. **Sensitive file guard**: matcher `Edit|Write|MultiEdit`. Runs `scripts/sensitive-file-guard.sh`; blocks writes to `.env` and `settings.local.json` with exit code 2.
 3. **Planning bridge gate**: matcher `Skill`. Calls `scripts/planning-bridge-gate.sh` before any Skill invocation to enforce plan-approval workflow.
 4. **Security guidance reminder**: matcher `Edit|Write|MultiEdit`. Runs `security_reminder_hook.py` from `anthropics-plugins/security-guidance` to surface security patterns.
-5. **hookify PreToolUse**: no matcher (all tools). Dispatches to the hookify plugin engine, which runs any plugins registered for PreToolUse events.
-6. **Destructive-command guard**: matcher `Bash`. Runs `scripts/destructive-command-guard.sh`, a sibling to `bash-pre-hook.sh` that blocks recursive chmod/chown on a root/home/cwd/glob target, SQL DROP/TRUNCATE, curl/wget piped into a shell interpreter, and recursive force-delete targeting a root/home/cwd/glob path or any path outside the project workspace.
+5. **Destructive-command guard**: matcher `Bash`. Runs `scripts/destructive-command-guard.sh`, a sibling to `bash-pre-hook.sh` that blocks recursive chmod/chown on a root/home/cwd/glob target, SQL DROP/TRUNCATE, curl/wget piped into a shell interpreter, and recursive force-delete targeting a root/home/cwd/glob path or any path outside the project workspace.
 
 **PostToolUse** (fires after each tool call, in this order):
 
 1. **py310-compat-check**: matcher `(Edit|Write)`. Checks modified Python files for syntax incompatible with Python 3.10.
 2. **snyk-dep-reminder**: matcher `Edit|Write|MultiEdit`. Runs `scripts/snyk-dep-reminder.sh` to surface a Snyk scan reminder when dependency manifests change.
 3. **test-skip-guard**: matcher `Edit|Write|MultiEdit`. Runs `scripts/test-skip-guard.sh`, which mechanically enforces CLAUDE.md's "never propose `pytest.mark.skip` to silence a failing test" rule by grepping post-edit test-file contents for a skip/ignore marker and blocking (exit 2) if found.
-4. **hookify PostToolUse**: no matcher (all tools). Dispatches to hookify plugin engine for PostToolUse plugins.
 
 **Stop** (fires at end of model turn):
 
-1. **hookify Stop**: dispatches to hookify plugin engine's stop handler.
+1. **task-observer flush check**: runs `scripts/hooks/task-observer-flush-check.py` (no matcher); blocks turn end once per session when a task-oriented session logged no skill observations.
 
 **PreCompact** (fires immediately before context compaction, automatic or manual):
 
@@ -78,32 +85,28 @@ Current hook definitions by type:
 
 **UserPromptSubmit** (fires on each user message, in this order):
 
-1. **hookify UserPromptSubmit**: dispatches to hookify plugin engine. Runs first, before any project-specific logic.
-2. **PR review reminder**: runs `scripts/pr-review-reminder.py` to detect PR review intent and inject reminders.
-3. **Session-length nudge**: runs `scripts/session-length-nudge.py` to mechanically check carried tokens against the CLAUDE.md "Session length" soft nudge and inject a once-per-50K-band reminder.
+1. **PR review reminder**: runs `scripts/pr-review-reminder.py` to detect PR review intent and inject reminders.
+2. **Session-length nudge**: runs `scripts/session-length-nudge.py` to mechanically check carried tokens against the CLAUDE.md "Session length" soft nudge and inject a once-per-50K-band reminder.
 
 ### Execution ordering across a conversation turn
 
 ```text
 User sends message
-  → UserPromptSubmit[0]: hookify userpromptsubmit.py
-  → UserPromptSubmit[1]: pr-review-reminder.py
-  → UserPromptSubmit[2]: session-length-nudge.py
+  → UserPromptSubmit[0]: pr-review-reminder.py
+  → UserPromptSubmit[1]: session-length-nudge.py
   → Model processes prompt, issues tool calls
     → For each tool call:
         → PreToolUse[matcher]: bash command guard (if Bash)
         → PreToolUse[matcher]: sensitive file guard (if Edit|Write|MultiEdit)
         → PreToolUse[matcher]: planning gate (if Skill)
         → PreToolUse[matcher]: security reminder (if Edit|Write|MultiEdit)
-        → PreToolUse[no-matcher]: hookify pretooluse.py
         → PreToolUse[matcher]: destructive-command guard (if Bash)
         → Tool executes
         → PostToolUse[matcher]: py310-compat-check (if Edit|Write)
         → PostToolUse[matcher]: snyk-dep-reminder (if Edit|Write|MultiEdit)
         → PostToolUse[matcher]: test-skip-guard (if Edit|Write|MultiEdit)
-        → PostToolUse[no-matcher]: hookify posttooluse.py
   → Model finishes turn
-    → Stop[no-matcher]: hookify stop.py
+    → Stop[no-matcher]: task-observer-flush-check.py
   → If context is compacted (auto or manual), separately from the turn cycle:
     → PreCompact[no-matcher]: precompact-handoff.sh
 ```
@@ -136,7 +139,7 @@ Exit codes from hook scripts determine whether the tool call proceeds: exit 0 al
 
 ### Neutral
 
-- hookify's plugin registry is in `.submodules/anthropics-plugins/plugins/hookify/`. Adding a hookify plugin still requires a submodule commit, not just a `hooks.json` change.
+- hookify's rule engine is registered by the plugin system (see the 2026-12-05 amendment), not by `hooks.json`; its vendored copy is in `.submodules/anthropics-plugins/plugins/hookify/`.
 
 ## References
 
