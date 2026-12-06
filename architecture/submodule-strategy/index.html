@@ -25,7 +25,7 @@
       
       
       <link rel="icon" href="../../assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.7">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.0">
     
     
       
@@ -33,10 +33,10 @@
       
     
     
-      <link rel="stylesheet" href="../../assets/stylesheets/main.ec1eaa64.min.css">
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
       
         
-        <link rel="stylesheet" href="../../assets/stylesheets/palette.ab4e12ef.min.css">
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
       
       
 
@@ -2571,7 +2571,7 @@ fails CI when the two disagree on paths or upstream slugs.</p>
 <td><code>.submodules/anthropics-plugins/</code></td>
 <td><code>anthropics/claude-plugins-official</code></td>
 <td>hookify plugin engine, security-guidance hooks, pr-review-toolkit agents, several skills</td>
-<td>Hook scripts referenced by absolute path from <code>hooks.json</code>; selected skills symlinked into <code>.claude/skills/</code> and agents into <code>.claude/agents/</code></td>
+<td>The security-guidance hook script is referenced by absolute path from <code>hooks.json</code> (hookify is registered by the plugin system, not from here); selected skills symlinked into <code>.claude/skills/</code> and agents into <code>.claude/agents/</code></td>
 <td>Vendor (Anthropic)</td>
 </tr>
 <tr>
@@ -2697,9 +2697,9 @@ trusting wired content.</p>
 <p>This makes the reference library accessible at <code>~/.claude/reference-library/</code>, which is the path the <code>{{LIBRARY_PATH}}</code> placeholder resolves to. Agents in the reference library reference each other using that placeholder; resolving it to <code>~/.claude/reference-library</code> lets them work without hardcoded paths.</p>
 <p>The skill-collection submodules (<code>superpowers</code>, <code>anthropics-skills</code>, <code>anthropics-plugins</code>, <code>jeffallan-claude-skills</code>, and <code>image-generation</code> for agents) are reached via per-item symlinks in <code>.claude/skills/</code> and <code>.claude/agents/</code>: the submodule content itself is not automatically in the skill load path, only what is deliberately symlinked in.</p>
 <p><code>anthropics-plugins</code> hook scripts are not symlinked into <code>~/.claude/</code>. The hook entries in <code>hooks.json</code> reference them directly by absolute path:</p>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="nv">$HOME</span>/dev/.claude/.submodules/anthropics-plugins/plugins/hookify/...
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="nv">$HOME</span>/dev/.claude/.submodules/anthropics-plugins/plugins/security-guidance/...
 </span></code></pre></div>
-<p>This keeps the plugin engine out of the user-visible <code>~/.claude/</code> namespace while making it accessible to the hook pipeline.</p>
+<p>This keeps the hook script out of the user-visible <code>~/.claude/</code> namespace while making it accessible to the hook pipeline. hookify used to be wired the same way; that wiring was removed on 2026-12-05 because the plugin system already registers hookify, which made every hookify event run twice.</p>
 <p><code>one-skill-to-rule-them-all</code> and <code>agents-observe</code> are wired by mechanisms of their own, described in their adjudication sections above (patch-script build artifact and plugin marketplace respectively).</p>
 <h2 id="upstream-update-flow">Upstream Update Flow<a class="headerlink" href="#upstream-update-flow" title="Permanent link">&para;</a></h2>
 <p>To pull upstream changes from any submodule:</p>
@@ -2728,7 +2728,7 @@ trusting wired content.</p>
 <ul>
 <li><a href="../adr/ADR-005-submodule-extension-model/">ADR-005 Submodule Extension Model</a>: why submodules over vendoring or packaging</li>
 <li><a href="../install-model/">Install Model</a>: how <code>setup.sh</code> creates the symlink topology</li>
-<li><a href="../hook-pipeline/">Hook Pipeline</a>: how <code>anthropics-plugins/hookify</code> is used by the hook system</li>
+<li><a href="../hook-pipeline/">Hook Pipeline</a>: how the hookify plugin and the <code>anthropics-plugins</code> hooks fit the hook system</li>
 <li><a href="../../superpowers/specs/2026-04-28-task-observer-design/">Task Observer Integration Design</a>: the <code>one-skill-to-rule-them-all</code> adjudication</li>
 <li><a href="../../reference/usage-monitoring-survey/">Usage Monitoring Survey</a>: the <code>agents-observe</code> security review</li>
 <li><a href="../../tool-evals/skills-deep-dive-2026-06/">Skills Deep Dive 2026-06</a>: per-repo verdicts on the skill-collection submodules</li>
@@ -2756,7 +2756,7 @@ trusting wired content.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="July 6, 2026 19:20:03 UTC">July 6, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 6, 2026 01:56:42 UTC">December 6, 2026</span>
   </span>
 
     
@@ -2843,10 +2843,10 @@ trusting wired content.</p>
     
       
       
-      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.instant", "navigation.tracking", "navigation.tabs", "navigation.sections", "navigation.expand", "navigation.indexes", "navigation.top", "search.suggest", "search.highlight", "content.code.copy", "content.code.annotate"], "search": "../../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.instant", "navigation.tracking", "navigation.tabs", "navigation.sections", "navigation.expand", "navigation.indexes", "navigation.top", "search.suggest", "search.highlight", "content.code.copy", "content.code.annotate"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
     
     
-      <script src="../../assets/javascripts/bundle.d7400e89.min.js"></script>
+      <script src="../../assets/javascripts/bundle.c21346df.min.js"></script>
       
     
   </body>
