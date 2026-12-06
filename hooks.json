@@ -149,6 +149,11 @@
           "type": "command",
           "command": "bash $HOME/.claude/scripts/harness-doctor.sh",
           "timeout": 10
+        },
+        {
+          "type": "command",
+          "command": "bash $HOME/.claude/scripts/rotate-hook-logs.sh --detach",
+          "timeout": 5
         }
       ]
     },
