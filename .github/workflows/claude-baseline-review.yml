@@ -37,7 +37,7 @@ jobs:
     # #VERIFY before bumping: `gh api
     # repos/ByronWilliamsCPA/.github/compare/main...<sha> --jq .status` must not
     # return "diverged".
-    uses: ByronWilliamsCPA/.github/.github/workflows/claude-baseline-review.yml@f9564243f7931334fa0a4adcb5d5fd877f66fcc8  # main
+    uses: ByronWilliamsCPA/.github/.github/workflows/claude-baseline-review.yml@ed8f9e5f729c9093656b2c618b070782b2bd6736  # main
     with:
       repo-description: >-
         the global Claude Code configuration repo: agents, skills, slash
