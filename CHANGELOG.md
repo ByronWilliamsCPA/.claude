@@ -13,7 +13,9 @@
   Allowed: `.secrets.baseline`, `*.example`, `*.template`, `*.sample`, source
   code matched by accident, and `*.envoy.yaml`. The env audit returns its
   warning as `systemMessage`. Its `FileChanged` matcher in
-  `.claude/settings.json` is unchanged and still watches no real file.
+  `.claude/settings.json` now lists the `.env` file names to watch; the old
+  value was a regular expression, which that event reads as a literal file
+  name, so it watched no real file.
 
 ### Removed
 
