@@ -25,7 +25,7 @@
     ],
     "FileChanged": [
       {
-        "matcher": "(^|/)\\.env[^/]*$",
+        "matcher": ".env|.env.local|.env.development|.env.production|.env.staging|.env.test|.env.prod",
         "hooks": [
           {
             "type": "command",

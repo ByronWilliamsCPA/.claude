@@ -1,9 +1,22 @@
 #!/usr/bin/env bash
 # env-file-audit.sh -- FileChanged hook: advisory on .env* file writes
+#
+# Input: the FileChanged JSON on stdin; the changed file is .file_path.
+# FileChanged cannot block, and stderr from a hook that exits 0 is not shown,
+# so the warning is returned to the user as JSON "systemMessage" on stdout.
+# FAIL MODE: open. This is advisory; if the path cannot be read it says so on
+# stderr (visible in the debug log) and exits 0.
 set -euo pipefail
 
-FILE="${CLAUDE_FILE_PATH:-}"
-[[ -z "$FILE" ]] && exit 0
+if ! command -v jq &>/dev/null; then
+    echo "env-file-audit: jq is not installed; skipping" >&2
+    exit 0
+fi
+FILE=$(jq -r '.file_path // empty' 2>/dev/null) || FILE=""
+if [[ -z "$FILE" ]]; then
+    echo "env-file-audit: no file_path in the hook input; skipping" >&2
+    exit 0
+fi
 
 # Security (audit M-08): canonicalize the path with realpath, then verify it
 # is a regular file genuinely under $HOME. The previous version compared
@@ -28,10 +41,14 @@ case "$REAL_FILE" in
 esac
 FILE="$REAL_FILE"
 
-echo "SECURITY: .env file modified: $FILE" >&2
-echo "Verify no secrets are being written. If intentional, acknowledge." >&2
+MESSAGE="SECURITY: .env file modified: $FILE
+Verify no secrets are being written. If intentional, acknowledge."
 
 if grep -qE '(SECRET|PASSWORD|API_KEY|TOKEN|PRIVATE_KEY)=' "$FILE" 2>/dev/null; then
-  echo "WARNING: secret-pattern strings detected in $FILE" >&2
+    MESSAGE+="
+WARNING: secret-pattern strings detected in $FILE"
 fi
+
+echo "$MESSAGE" >&2
+jq -cn --arg message "$MESSAGE" '{systemMessage: $message}'
 exit 0

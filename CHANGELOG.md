@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Fixed
+
+* fix(hooks): `sensitive-file-guard.sh` and `env-file-audit.sh` now read the file
+  path from the hook JSON on stdin. Both read `CLAUDE_FILE_PATH`, which Claude
+  Code does not set, so the guard had never blocked anything. The guard now
+  fails closed when `jq` or a usable path is missing, and prints its reason to
+  stderr. Editing `.env` files (including `stack.env`), `settings.local.json`,
+  private keys, `*.pem`, `*.key` and the other covered paths is now blocked.
+  Allowed: `.secrets.baseline`, `*.example`, `*.template`, `*.sample`, source
+  code matched by accident, and `*.envoy.yaml`. The env audit returns its
+  warning as `systemMessage`. Its `FileChanged` matcher in
+  `.claude/settings.json` now lists the `.env` file names to watch; the old
+  value was a regular expression, which that event reads as a literal file
+  name, so it watched no real file.
+
 ### Removed
 
 * fix(ci)!: remove GitHub Advanced Security dependent CI and its documentation.
